@@ -170,7 +170,7 @@ Download pre-built binaries from [GitHub Releases](https://github.com/LeiShi1313
 ./scout-ctrl -host <SCOUT_IP>:11311 -cmd home          # return to charger
 ```
 
-Default host is `192.168.1.224:11311` (from go-scout). Override with `-host`.
+If `~/.scout/config.json` exists, the default host is read from `local.scout_ip`. Otherwise pass `-host` explicitly.
 
 ## Common Mistakes
 
@@ -183,8 +183,7 @@ Default host is `192.168.1.224:11311` (from go-scout). Override with `-host`.
 | goroslib `unable to set Host` remotely | Pass `-local <YOUR_IP>` (required for Tailscale, not for LAN) |
 | `tailscaled: no such device` | Use `--tun=userspace-networking` (kernel has no TUN) |
 
-## Source Repos
+## Related Projects
 
-- `~/workspace/Scout-open-source/` — Moorebot official (C++/ROS, msg defs in `roller_eye/msg/`)
-- `~/workspace/go-scout/` — Third-party Go controller with gamepad + video display
-- `~/workspace/scout-controller/` — Custom controller (Go CLI + Python utilities)
+- [Scout-open-source](https://github.com/Pilot-Labs-Dev/Scout-open-source) — Moorebot official (C++/ROS, msg defs in `roller_eye/msg/`)
+- [go-scout](https://github.com/shell-company/go-scout) — Third-party Go controller with gamepad + video display

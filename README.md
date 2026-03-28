@@ -7,8 +7,8 @@ Control a [Moorebot Scout](https://www.moorebot.com/) robot from your computer v
 - **Movement**: forward, backward, turn, strafe, spin
 - **Camera**: capture JPEG snapshots
 - **Battery**: read charging state and percentage
+- **IMU**: read orientation and acceleration
 - **Go Home**: send the robot back to its charging station
-- **Sensors**: IMU, ToF, light (via ROS topics)
 
 ## Install
 
@@ -19,26 +19,51 @@ cd go-ctrl
 go build -o scout-ctrl .
 ```
 
+## Configuration
+
+Create `~/.scout/config.json` to avoid passing `-host` every time:
+
+```json
+{
+  "local": {
+    "scout_ip": "<SCOUT_IP>",
+    "ros_port": 11311
+  },
+  "tailscale": {
+    "scout_ip": "<TAILSCALE_IP>",
+    "my_ip": "<YOUR_TAILSCALE_IP>",
+    "ros_port": 11311
+  }
+}
+```
+
 ## Usage
 
 ```bash
-# Check connection
+# If config exists, host is auto-detected
+scout-ctrl -cmd status
+
+# Or specify host explicitly
 scout-ctrl -host <SCOUT_IP>:11311 -cmd status
 
 # Movement
-scout-ctrl -host <SCOUT_IP>:11311 -cmd forward -speed 0.2 -time 2
-scout-ctrl -host <SCOUT_IP>:11311 -cmd backward -speed 0.2 -time 1
-scout-ctrl -host <SCOUT_IP>:11311 -cmd left -time 0.5
-scout-ctrl -host <SCOUT_IP>:11311 -cmd right -time 0.5
-scout-ctrl -host <SCOUT_IP>:11311 -cmd spin
-scout-ctrl -host <SCOUT_IP>:11311 -cmd stop
+scout-ctrl -cmd forward -speed 0.2 -time 2
+scout-ctrl -cmd backward -speed 0.2 -time 1
+scout-ctrl -cmd left -time 0.5
+scout-ctrl -cmd right -time 0.5
+scout-ctrl -cmd spin
+scout-ctrl -cmd stop
 
 # Sensors
-scout-ctrl -host <SCOUT_IP>:11311 -cmd battery
-scout-ctrl -host <SCOUT_IP>:11311 -cmd camera
+scout-ctrl -cmd battery
+scout-ctrl -cmd camera
+scout-ctrl -cmd imu
 
 # Navigation
-scout-ctrl -host <SCOUT_IP>:11311 -cmd home
+scout-ctrl -cmd home
+
+# Over Tailscale (must specify local IP)
+scout-ctrl -host <TAILSCALE_IP>:11311 -local <YOUR_TAILSCALE_IP> -cmd battery
 ```
 
 The Scout exposes a ROS 1 master on port 11311. Find the robot's IP from your router or the Moorebot app.

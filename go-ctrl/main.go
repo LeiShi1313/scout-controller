@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/user"
+	"path/filepath"
 	"time"
 
 	"github.com/aler9/goroslib"
@@ -36,16 +39,62 @@ type Status struct {
 	Status          []int32
 }
 
+type scoutConfig struct {
+	Local struct {
+		ScoutIP  string `json:"scout_ip"`
+		ROSPort  int    `json:"ros_port"`
+	} `json:"local"`
+	Tailscale struct {
+		ScoutIP  string `json:"scout_ip"`
+		MyIP     string `json:"my_ip"`
+		ROSPort  int    `json:"ros_port"`
+	} `json:"tailscale"`
+}
+
+func loadConfig() *scoutConfig {
+	u, err := user.Current()
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(u.HomeDir, ".scout", "config.json"))
+	if err != nil {
+		return nil
+	}
+	var cfg scoutConfig
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil
+	}
+	return &cfg
+}
+
+func defaultHost() string {
+	if cfg := loadConfig(); cfg != nil && cfg.Local.ScoutIP != "" {
+		port := cfg.Local.ROSPort
+		if port == 0 {
+			port = 11311
+		}
+		return fmt.Sprintf("%s:%d", cfg.Local.ScoutIP, port)
+	}
+	return ""
+}
+
 var (
-	flagHost    = flag.String("host", "192.168.1.181:11311", "ROS master address")
-	flagLocal   = flag.String("local", "", "Local IP address (auto-detect if empty)")
-	flagCmd     = flag.String("cmd", "status", "Command: status, forward, backward, left, right, stop, spin, battery, camera, home")
-	flagSpeed   = flag.Float64("speed", 0.2, "Movement speed (0.0-1.0)")
-	flagTime    = flag.Float64("time", 1.0, "Duration in seconds for movement commands")
+	flagHost  = flag.String("host", defaultHost(), "ROS master address (ip:port)")
+	flagLocal = flag.String("local", "", "Local IP address (required for Tailscale, auto-detect for LAN)")
+	flagCmd   = flag.String("cmd", "status", "Command: status, forward, backward, left, right, stop, spin, battery, camera, imu, home")
+	flagSpeed = flag.Float64("speed", 0.2, "Movement speed (0.0-1.0)")
+	flagTime  = flag.Float64("time", 1.0, "Duration in seconds for movement commands")
 )
 
 func main() {
 	flag.Parse()
+
+	if *flagHost == "" {
+		fmt.Println("No host specified and ~/.scout/config.json not found.")
+		fmt.Println("Usage: scout-ctrl -host <SCOUT_IP>:11311 -cmd <command>")
+		fmt.Println("\nOr create ~/.scout/config.json with your Scout's IP.")
+		os.Exit(1)
+	}
 
 	fmt.Printf("Connecting to Scout ROS master at %s...\n", *flagHost)
 
@@ -83,6 +132,8 @@ func main() {
 		getBattery(n)
 	case "camera":
 		getSnapshot(n)
+	case "imu":
+		getIMU(n)
 	case "home":
 		goHome(n)
 	default:
@@ -93,7 +144,6 @@ func main() {
 }
 
 func showStatus(n *goroslib.Node) {
-	// Get list of nodes
 	nodes, err := n.MasterGetNodes()
 	if err != nil {
 		log.Printf("Could not get nodes: %v", err)
@@ -104,7 +154,6 @@ func showStatus(n *goroslib.Node) {
 		}
 	}
 
-	// Get topics
 	topics, err := n.MasterGetTopics()
 	if err != nil {
 		log.Printf("Could not get topics: %v", err)
@@ -159,7 +208,20 @@ func getBattery(n *goroslib.Node) {
 		Node:  n,
 		Topic: "/SensorNode/simple_battery_status",
 		Callback: func(msg *Status) {
-			fmt.Printf("Battery status values: %v\n", msg.Status)
+			if len(msg.Status) >= 2 {
+				charging := "unknown"
+				switch msg.Status[0] {
+				case 0:
+					charging = "charging"
+				case 1:
+					charging = "discharging"
+				case 2:
+					charging = "full"
+				}
+				fmt.Printf("Battery: %d%% (%s)\n", msg.Status[1], charging)
+			} else {
+				fmt.Printf("Battery status: %v\n", msg.Status)
+			}
 			done <- true
 		},
 	})
@@ -205,6 +267,36 @@ func getSnapshot(n *goroslib.Node) {
 	}
 }
 
+func getIMU(n *goroslib.Node) {
+	fmt.Println("Reading IMU data...")
+	done := make(chan bool, 1)
+
+	sub, err := goroslib.NewSubscriber(goroslib.SubscriberConf{
+		Node:  n,
+		Topic: "/SensorNode/imu",
+		Callback: func(msg *sensor_msgs.Imu) {
+			fmt.Printf("Orientation: x=%.3f y=%.3f z=%.3f w=%.3f\n",
+				msg.Orientation.X, msg.Orientation.Y,
+				msg.Orientation.Z, msg.Orientation.W)
+			fmt.Printf("Angular Vel: x=%.3f y=%.3f z=%.3f\n",
+				msg.AngularVelocity.X, msg.AngularVelocity.Y, msg.AngularVelocity.Z)
+			fmt.Printf("Linear Acc:  x=%.3f y=%.3f z=%.3f\n",
+				msg.LinearAcceleration.X, msg.LinearAcceleration.Y, msg.LinearAcceleration.Z)
+			done <- true
+		},
+	})
+	if err != nil {
+		log.Fatalf("Failed to subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		fmt.Println("Timeout waiting for IMU data")
+	}
+}
+
 func goHome(n *goroslib.Node) {
 	fmt.Println("Sending Scout home...")
 
@@ -233,34 +325,4 @@ func goHome(n *goroslib.Node) {
 		log.Fatalf("Go home failed: %v", err)
 	}
 	fmt.Println("Scout is heading home!")
-}
-
-func getIMU(n *goroslib.Node) {
-	fmt.Println("Reading IMU data...")
-	done := make(chan bool, 1)
-
-	sub, err := goroslib.NewSubscriber(goroslib.SubscriberConf{
-		Node:  n,
-		Topic: "/SensorNode/imu",
-		Callback: func(msg *sensor_msgs.Imu) {
-			fmt.Printf("IMU Orientation: x=%.3f y=%.3f z=%.3f w=%.3f\n",
-				msg.Orientation.X, msg.Orientation.Y,
-				msg.Orientation.Z, msg.Orientation.W)
-			fmt.Printf("Angular Vel: x=%.3f y=%.3f z=%.3f\n",
-				msg.AngularVelocity.X, msg.AngularVelocity.Y, msg.AngularVelocity.Z)
-			fmt.Printf("Linear Acc: x=%.3f y=%.3f z=%.3f\n",
-				msg.LinearAcceleration.X, msg.LinearAcceleration.Y, msg.LinearAcceleration.Z)
-			done <- true
-		},
-	})
-	if err != nil {
-		log.Fatalf("Failed to subscribe: %v", err)
-	}
-	defer sub.Close()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		fmt.Println("Timeout waiting for IMU data")
-	}
 }
