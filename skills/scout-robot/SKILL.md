@@ -155,7 +155,7 @@ type Frame struct {
 
 ## scout-ctrl CLI
 
-Located at `~/workspace/scout-controller/go-ctrl/`. Uses `github.com/aler9/goroslib v0.0.0-20220831065204-cd7cf8973f37`.
+Download pre-built binaries from [GitHub Releases](https://github.com/LeiShi1313/scout-controller/releases) (linux/amd64, linux/arm64, linux/armv7, darwin/amd64, darwin/arm64, windows/amd64). Or build from source: `cd go-ctrl && go build -o scout-ctrl .`
 
 ```bash
 ./scout-ctrl -host <SCOUT_IP>:11311 -cmd status       # list nodes/topics
