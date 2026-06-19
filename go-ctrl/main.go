@@ -13,7 +13,9 @@ import (
 	"github.com/aler9/goroslib"
 	"github.com/aler9/goroslib/pkg/msg"
 	"github.com/aler9/goroslib/pkg/msgs/geometry_msgs"
+	"github.com/aler9/goroslib/pkg/msgs/nav_msgs"
 	"github.com/aler9/goroslib/pkg/msgs/sensor_msgs"
+	"github.com/aler9/goroslib/pkg/msgs/std_msgs"
 )
 
 // Frame matches roller_eye/frame message
@@ -39,15 +41,85 @@ type Status struct {
 	Status          []int32
 }
 
+type EmptyReq struct {
+	msg.Package `ros:"roller_eye"`
+}
+
+type EmptyRes struct {
+	msg.Package `ros:"roller_eye"`
+}
+
+type EmptySrv struct {
+	msg.Package `ros:"roller_eye"`
+	EmptyReq
+	EmptyRes
+}
+
+type AlgoMoveReq struct {
+	msg.Package `ros:"roller_eye"`
+	XDistance   float32 `rosname:"xDistance"`
+	YDistance   float32 `rosname:"yDistance"`
+	Speed       float32 `rosname:"speed"`
+}
+
+type AlgoMoveRes struct {
+	msg.Package `ros:"roller_eye"`
+	Ret         int32 `rosname:"ret"`
+}
+
+type AlgoMoveSrv struct {
+	msg.Package `ros:"roller_eye"`
+	AlgoMoveReq
+	AlgoMoveRes
+}
+
+type AlgoRollReq struct {
+	msg.Package  `ros:"roller_eye"`
+	Angle        float32 `rosname:"angle"`
+	RotatedSpeed float32 `rosname:"rotatedSpeed"`
+	Timeout      int32   `rosname:"timeout"`
+	Error        float32 `rosname:"error"`
+}
+
+type AlgoRollRes struct {
+	msg.Package `ros:"roller_eye"`
+	Ret         int32 `rosname:"ret"`
+}
+
+type AlgoRollSrv struct {
+	msg.Package `ros:"roller_eye"`
+	AlgoRollReq
+	AlgoRollRes
+}
+
+type AlgoActionReq struct {
+	msg.Package  `ros:"roller_eye"`
+	XSpeed       float32 `rosname:"xSpeed"`
+	YSpeed       float32 `rosname:"ySpeed"`
+	RotatedSpeed float32 `rosname:"rotatedSpeed"`
+	Time         int32   `rosname:"time"`
+}
+
+type AlgoActionRes struct {
+	msg.Package `ros:"roller_eye"`
+	Ret         int32 `rosname:"ret"`
+}
+
+type AlgoActionSrv struct {
+	msg.Package `ros:"roller_eye"`
+	AlgoActionReq
+	AlgoActionRes
+}
+
 type scoutConfig struct {
 	Local struct {
-		ScoutIP  string `json:"scout_ip"`
-		ROSPort  int    `json:"ros_port"`
+		ScoutIP string `json:"scout_ip"`
+		ROSPort int    `json:"ros_port"`
 	} `json:"local"`
 	Tailscale struct {
-		ScoutIP  string `json:"scout_ip"`
-		MyIP     string `json:"my_ip"`
-		ROSPort  int    `json:"ros_port"`
+		ScoutIP string `json:"scout_ip"`
+		MyIP    string `json:"my_ip"`
+		ROSPort int    `json:"ros_port"`
 	} `json:"tailscale"`
 }
 
@@ -79,11 +151,19 @@ func defaultHost() string {
 }
 
 var (
-	flagHost  = flag.String("host", defaultHost(), "ROS master address (ip:port)")
-	flagLocal = flag.String("local", "", "Local IP address (required for Tailscale, auto-detect for LAN)")
-	flagCmd   = flag.String("cmd", "status", "Command: status, forward, backward, left, right, stop, spin, battery, camera, imu, home")
-	flagSpeed = flag.Float64("speed", 0.2, "Movement speed (0.0-1.0)")
-	flagTime  = flag.Float64("time", 1.0, "Duration in seconds for movement commands")
+	flagHost    = flag.String("host", defaultHost(), "ROS master address (ip:port)")
+	flagLocal   = flag.String("local", "", "Local IP address (required for Tailscale, auto-detect for LAN)")
+	flagCmd     = flag.String("cmd", "status", "Command: status, forward, backward, left, right, stop, spin, battery, camera, imu, odom, home, algoaction, algomove, algoroll, navcancel")
+	flagSpeed   = flag.Float64("speed", 0.2, "Movement speed (0.0-1.0)")
+	flagTime    = flag.Float64("time", 1.0, "Duration in seconds for movement commands")
+	flagTopic   = flag.String("topic", "/cmd_vel", "Movement topic: /cmd_vel or /cmd_vel_force")
+	flagValue   = flag.Int("value", 1, "Integer value for std_msgs commands")
+	flagX       = flag.Float64("x", 0, "Raw linear.x for -cmd raw")
+	flagY       = flag.Float64("y", 0, "Raw linear.y for -cmd raw")
+	flagZ       = flag.Float64("z", 0, "Raw angular.z for -cmd raw")
+	flagAngle   = flag.Float64("angle", 0, "Angle in radians for -cmd algoroll")
+	flagError   = flag.Float64("error", 0.052333, "Allowed angle error in radians for -cmd algoroll")
+	flagTimeout = flag.Int("timeout", 10000, "Timeout in milliseconds for -cmd algoroll")
 )
 
 func main() {
@@ -99,7 +179,7 @@ func main() {
 	fmt.Printf("Connecting to Scout ROS master at %s...\n", *flagHost)
 
 	conf := goroslib.NodeConf{
-		Name:          "scout-ctrl",
+		Name:          fmt.Sprintf("scout_ctrl_%d", os.Getpid()),
 		MasterAddress: *flagHost,
 	}
 	if *flagLocal != "" {
@@ -117,23 +197,45 @@ func main() {
 	case "status":
 		showStatus(n)
 	case "forward":
-		move(n, 0, *flagSpeed, 0, *flagTime)
+		move(n, *flagTopic, 0, *flagSpeed, 0, *flagTime)
 	case "backward":
-		move(n, 0, -*flagSpeed, 0, *flagTime)
+		move(n, *flagTopic, 0, -*flagSpeed, 0, *flagTime)
 	case "left":
-		move(n, 0, 0, 1.5, *flagTime)
+		move(n, *flagTopic, 0, 0, 1.5, *flagTime)
 	case "right":
-		move(n, 0, 0, -1.5, *flagTime)
+		move(n, *flagTopic, 0, 0, -1.5, *flagTime)
 	case "spin":
-		move(n, 0, 0, 3.0, 2.0)
+		move(n, *flagTopic, 0, 0, 3.0, 2.0)
 	case "stop":
-		move(n, 0, 0, 0, 0.5)
+		move(n, *flagTopic, 0, 0, 0, 0.5)
+	case "raw":
+		move(n, *flagTopic, *flagX, *flagY, *flagZ, *flagTime)
+	case "int8":
+		publishInt8(n, *flagTopic, int8(*flagValue), *flagTime)
+	case "int32sub":
+		getInt32(n, *flagTopic, *flagTime)
+	case "rollerstatus":
+		getRollerStatus(n, *flagTopic, *flagTime)
 	case "battery":
 		getBattery(n)
 	case "camera":
 		getSnapshot(n)
 	case "imu":
 		getIMU(n)
+	case "odom":
+		getOdometry(n, *flagTopic, *flagTime)
+	case "algoaction":
+		callAlgoAction(n, float32(*flagX), float32(*flagY), float32(*flagZ), int32(*flagTime*1000))
+	case "algomove":
+		callAlgoMove(n, float32(*flagX), float32(*flagY), float32(*flagSpeed))
+	case "algoroll":
+		callAlgoRoll(n, float32(*flagAngle), float32(*flagSpeed), int32(*flagTimeout), float32(*flagError))
+	case "navcancel":
+		serviceName := *flagTopic
+		if serviceName == "/cmd_vel" {
+			serviceName = "/NavPathNode/nav_cancel"
+		}
+		callEmptyService(n, serviceName, &EmptySrv{})
 	case "home":
 		goHome(n)
 	default:
@@ -166,10 +268,10 @@ func showStatus(n *goroslib.Node) {
 	fmt.Println("\nScout is online and responsive!")
 }
 
-func move(n *goroslib.Node, linearX, linearY, angularZ, duration float64) {
+func move(n *goroslib.Node, topic string, linearX, linearY, angularZ, duration float64) {
 	pub, err := goroslib.NewPublisher(goroslib.PublisherConf{
 		Node:  n,
-		Topic: "/cmd_vel",
+		Topic: topic,
 		Msg:   &geometry_msgs.Twist{},
 		Latch: true,
 	})
@@ -188,16 +290,84 @@ func move(n *goroslib.Node, linearX, linearY, angularZ, duration float64) {
 		},
 	}
 
-	fmt.Printf("Moving: linear=(%.2f, %.2f) angular=%.2f for %.1fs\n",
-		linearX, linearY, angularZ, duration)
+	fmt.Printf("Moving on %s: linear=(%.2f, %.2f) angular=%.2f for %.1fs\n",
+		topic, linearX, linearY, angularZ, duration)
 
-	pub.Write(twist)
-	time.Sleep(time.Duration(duration*1000) * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	publishRepeated(pub, twist, duration)
 
-	// Stop
 	stopTwist := &geometry_msgs.Twist{}
-	pub.Write(stopTwist)
+	publishRepeated(pub, stopTwist, 0.5)
 	fmt.Println("Stopped.")
+}
+
+func publishRepeated(pub *goroslib.Publisher, twist *geometry_msgs.Twist, duration float64) {
+	deadline := time.Now().Add(time.Duration(duration*1000) * time.Millisecond)
+	for !time.Now().After(deadline) {
+		pub.Write(twist)
+		time.Sleep(100 * time.Millisecond)
+	}
+	pub.Write(twist)
+}
+
+func publishInt8(n *goroslib.Node, topic string, value int8, duration float64) {
+	pub, err := goroslib.NewPublisher(goroslib.PublisherConf{
+		Node:  n,
+		Topic: topic,
+		Msg:   &std_msgs.Int8{},
+		Latch: true,
+	})
+	if err != nil {
+		log.Fatalf("Failed to create publisher: %v", err)
+	}
+	defer pub.Close()
+
+	msg := &std_msgs.Int8{Data: value}
+	fmt.Printf("Publishing int8 on %s: %d for %.1fs\n", topic, value, duration)
+	time.Sleep(300 * time.Millisecond)
+	deadline := time.Now().Add(time.Duration(duration*1000) * time.Millisecond)
+	for !time.Now().After(deadline) {
+		pub.Write(msg)
+		time.Sleep(100 * time.Millisecond)
+	}
+	pub.Write(msg)
+	fmt.Println("Published.")
+}
+
+func getInt32(n *goroslib.Node, topic string, duration float64) {
+	fmt.Printf("Reading int32 from %s for %.1fs...\n", topic, duration)
+
+	sub, err := goroslib.NewSubscriber(goroslib.SubscriberConf{
+		Node:  n,
+		Topic: topic,
+		Callback: func(msg *std_msgs.Int32) {
+			fmt.Printf("%s: %d\n", topic, msg.Data)
+		},
+	})
+	if err != nil {
+		log.Fatalf("Failed to subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	time.Sleep(time.Duration(duration*1000) * time.Millisecond)
+}
+
+func getRollerStatus(n *goroslib.Node, topic string, duration float64) {
+	fmt.Printf("Reading roller_eye/status from %s for %.1fs...\n", topic, duration)
+
+	sub, err := goroslib.NewSubscriber(goroslib.SubscriberConf{
+		Node:  n,
+		Topic: topic,
+		Callback: func(msg *Status) {
+			fmt.Printf("%s: %v\n", topic, msg.Status)
+		},
+	})
+	if err != nil {
+		log.Fatalf("Failed to subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	time.Sleep(time.Duration(duration*1000) * time.Millisecond)
 }
 
 func getBattery(n *goroslib.Node) {
@@ -297,29 +467,152 @@ func getIMU(n *goroslib.Node) {
 	}
 }
 
-func goHome(n *goroslib.Node) {
-	fmt.Println("Sending Scout home...")
+func getOdometry(n *goroslib.Node, topic string, duration float64) {
+	fmt.Printf("Reading odometry from %s for %.1fs...\n", topic, duration)
+	done := make(chan bool, 1)
 
-	type GoHomeReq struct{}
-	type GoHomeRes struct{}
-	type GoHomeSrv struct {
-		msg.Package `ros:"/nav_low_bat"`
-		Request     GoHomeReq
-		Response    GoHomeRes
+	sub, err := goroslib.NewSubscriber(goroslib.SubscriberConf{
+		Node:  n,
+		Topic: topic,
+		Callback: func(msg *nav_msgs.Odometry) {
+			pos := msg.Pose.Pose.Position
+			ori := msg.Pose.Pose.Orientation
+			linear := msg.Twist.Twist.Linear
+			angular := msg.Twist.Twist.Angular
+			fmt.Printf("Pose: x=%.3f y=%.3f z=%.3f | q=(%.3f %.3f %.3f %.3f)\n",
+				pos.X, pos.Y, pos.Z, ori.X, ori.Y, ori.Z, ori.W)
+			fmt.Printf("Twist: linear=(%.3f %.3f %.3f) angular=(%.3f %.3f %.3f)\n",
+				linear.X, linear.Y, linear.Z, angular.X, angular.Y, angular.Z)
+			select {
+			case done <- true:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		log.Fatalf("Failed to subscribe: %v", err)
 	}
+	defer sub.Close()
+
+	time.Sleep(time.Duration(duration*1000) * time.Millisecond)
+}
+
+func callAlgoAction(n *goroslib.Node, xSpeed, ySpeed, rotatedSpeed float32, durationMs int32) {
+	fmt.Printf("Calling /UtilNode/algo_action: xSpeed=%.3f ySpeed=%.3f rotatedSpeed=%.3f duration=%dms\n",
+		xSpeed, ySpeed, rotatedSpeed, durationMs)
 
 	cl, err := goroslib.NewServiceClient(goroslib.ServiceClientConf{
 		Node: n,
-		Name: "/nav_low_bat",
-		Srv:  &GoHomeSrv{},
+		Name: "/UtilNode/algo_action",
+		Srv:  &AlgoActionSrv{},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create algo_action client: %v", err)
+	}
+	defer cl.Close()
+
+	req := AlgoActionReq{
+		XSpeed:       xSpeed,
+		YSpeed:       ySpeed,
+		RotatedSpeed: rotatedSpeed,
+		Time:         durationMs,
+	}
+	res := AlgoActionRes{}
+	if err := cl.Call(&req, &res); err != nil {
+		log.Fatalf("algo_action failed: %v", err)
+	}
+	fmt.Printf("algo_action ret=%d\n", res.Ret)
+}
+
+func callAlgoMove(n *goroslib.Node, xDistance, yDistance, speed float32) {
+	fmt.Printf("Calling /UtilNode/algo_move: xDistance=%.3f yDistance=%.3f speed=%.3f\n",
+		xDistance, yDistance, speed)
+
+	cl, err := goroslib.NewServiceClient(goroslib.ServiceClientConf{
+		Node: n,
+		Name: "/UtilNode/algo_move",
+		Srv:  &AlgoMoveSrv{},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create algo_move client: %v", err)
+	}
+	defer cl.Close()
+
+	req := AlgoMoveReq{
+		XDistance: xDistance,
+		YDistance: yDistance,
+		Speed:     speed,
+	}
+	res := AlgoMoveRes{}
+	if err := cl.Call(&req, &res); err != nil {
+		log.Fatalf("algo_move failed: %v", err)
+	}
+	fmt.Printf("algo_move ret=%d\n", res.Ret)
+}
+
+func callAlgoRoll(n *goroslib.Node, angle, rotatedSpeed float32, timeout int32, allowedError float32) {
+	fmt.Printf("Calling /UtilNode/algo_roll: angle=%.3f rotatedSpeed=%.3f timeout=%dms error=%.3f\n",
+		angle, rotatedSpeed, timeout, allowedError)
+
+	cl, err := goroslib.NewServiceClient(goroslib.ServiceClientConf{
+		Node: n,
+		Name: "/UtilNode/algo_roll",
+		Srv:  &AlgoRollSrv{},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create algo_roll client: %v", err)
+	}
+	defer cl.Close()
+
+	req := AlgoRollReq{
+		Angle:        angle,
+		RotatedSpeed: rotatedSpeed,
+		Timeout:      timeout,
+		Error:        allowedError,
+	}
+	res := AlgoRollRes{}
+	if err := cl.Call(&req, &res); err != nil {
+		log.Fatalf("algo_roll failed: %v", err)
+	}
+	fmt.Printf("algo_roll ret=%d\n", res.Ret)
+}
+
+func callEmptyService(n *goroslib.Node, name string, srv interface{}) {
+	fmt.Printf("Calling %s...\n", name)
+
+	cl, err := goroslib.NewServiceClient(goroslib.ServiceClientConf{
+		Node: n,
+		Name: name,
+		Srv:  srv,
 	})
 	if err != nil {
 		log.Fatalf("Failed to create service client: %v", err)
 	}
 	defer cl.Close()
 
-	req := GoHomeReq{}
-	res := GoHomeRes{}
+	req := EmptyReq{}
+	res := EmptyRes{}
+	if err := cl.Call(&req, &res); err != nil {
+		log.Fatalf("Service call failed: %v", err)
+	}
+	fmt.Printf("%s accepted.\n", name)
+}
+
+func goHome(n *goroslib.Node) {
+	fmt.Println("Sending Scout home...")
+
+	cl, err := goroslib.NewServiceClient(goroslib.ServiceClientConf{
+		Node: n,
+		Name: "/nav_low_bat",
+		Srv:  &EmptySrv{},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create service client: %v", err)
+	}
+	defer cl.Close()
+
+	req := EmptyReq{}
+	res := EmptyRes{}
 	err = cl.Call(&req, &res)
 	if err != nil {
 		log.Fatalf("Go home failed: %v", err)

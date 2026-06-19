@@ -62,6 +62,12 @@ scout-ctrl -cmd imu
 # Navigation
 scout-ctrl -cmd home
 
+# Undock / onboard movement services
+# Useful when the robot is charging and raw /cmd_vel movement is ignored.
+scout-ctrl -cmd algoaction -x 0 -y 0.12 -z 0 -time 2
+scout-ctrl -cmd algoroll -angle 3.1416 -speed 1.5 -timeout 12000
+scout-ctrl -cmd home
+
 # Over Tailscale (must specify local IP)
 scout-ctrl -host <TAILSCALE_IP>:11311 -local <YOUR_TAILSCALE_IP> -cmd battery
 ```
@@ -81,6 +87,14 @@ The Scout exposes a ROS 1 master on port 11311. Find the robot's IP from your ro
 | `/SensorNode/simple_battery_status` | `roller_eye/status` | Battery state + percentage |
 | `/SensorNode/imu` | `sensor_msgs/Imu` | IMU data |
 | `/SensorNode/tof` | `sensor_msgs/Range` | Time-of-flight distance |
+
+### Key ROS services
+
+| Service | Purpose |
+|---------|---------|
+| `/UtilNode/algo_action` | Onboard velocity action, useful for leaving the charger |
+| `/UtilNode/algo_roll` | Onboard rotation by angle |
+| `/nav_low_bat` | Auto-dock / return to charger |
 
 ## SSH access
 
